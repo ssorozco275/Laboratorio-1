@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ahorcado — Sprint 1 (MVP)</title>
+  <style>
+    :root { --radius: 16px; --shadow: 0 10px 30px rgba(0,0,0,.10); --muted:#f3f4f6; --ink:#111827; --ink-2:#374151; --brand:#2563eb; --ok:#16a34a; --bad:#dc2626; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; color: var(--ink); background: linear-gradient(180deg,#f8fafc,#eef2ff); min-height: 100vh; display: grid; place-items: center; }
+    .app { width: min(920px, 92vw); display: grid; gap: 16px; grid-template-columns: 360px 1fr; align-items: start; }
+    .card { background: white; border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px; }
+    .h { margin: 0 0 10px; font-weight: 800; letter-spacing:.2px; }
+    .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+    label { font-size: 14px; color: var(--ink-2); }
+    select, button { border-radius: 10px; border: 1px solid #e5e7eb; background: #fff; padding: 10px 12px; cursor: pointer; }
+    button { font-weight: 600; }
+    button.primary { background: var(--brand); color: white; border-color: var(--brand); }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .pill { padding: 6px 10px; border-radius: 999px; background: var(--muted); font-weight: 700; }
+    .stats { display: grid; grid-template-columns: repeat(3,1fr); gap: 8px; }
+    .stat { background:#fafafa; border:1px solid #eee; border-radius: 12px; padding: 10px; text-align: center; }
+    .stat b { display:block; font-size: 22px; }
+    .word { letter-spacing: .24em; font-weight: 800; font-size: clamp(22px, 4vw, 34px); text-align: center; padding: 12px; border-radius: 12px; background: #fafafa; border: 1px dashed #e5e7eb; }
+    .used { min-height: 38px; font-size: 14px; color: var(--ink-2); }
+    .kbd { display:inline-flex; align-items:center; justify-content:center; width: 28px; height: 36px; border:1px solid #e5e7eb; border-radius:8px; margin:3px; font-weight:700; }
+    .kbd.hit { background:#dcfce7; border-color:#86efac; color:#065f46; }
+    .kbd.miss { background:#fee2e2; border-color:#fecaca; color:#7f1d1d; text-decoration: line-through; }
+    .grid-letters { display: grid; grid-template-columns: repeat(13, minmax(0,1fr)); gap: 6px; }
+    .grid-letters button { padding: 8px 0; border-radius: 10px; background:#f9fafb; border:1px solid #e5e7eb; font-weight:700; }
+    .grid-letters button.used { opacity:.3; text-decoration: line-through; }
+    canvas { width: 100%; height: auto; aspect-ratio: 4/3; border-radius: 12px; background: #fff; border:1px solid #eee; }
+    .footer { text-align:center; color:#6b7280; font-size:12px; margin-top:6px; }
+    @media (max-width: 860px){ .app{ grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main class="app" aria-live="polite">
+    <!-- Panel izquierdo: controles y estado -->
+    <section class="card">
+      <h2 class="h">Ahorcado — Controles</h2>
+      <div class="row" role="group" aria-label="Opciones de partida">
+        <label for="difficulty">Dificultad</label>
+        <select id="difficulty" aria-label="Selecciona dificultad">
+          <option value="facil">Fácil</option>
+          <option value="media">Media</option>
+          <option value="dificil">Difícil</option>
+        </select>
+        <button id="startBtn" class="primary">Iniciar partida</button>
+        <button id="resetBtn">Reiniciar</button>
+      </div>
+
+      <div class="stats" style="margin-top:10px;">
+        <div class="stat"><span>Intentos</span><b id="lives">0</b></div>
+        <div class="stat"><span>Estado</span><b id="state">Listo</b></div>
+        <div class="stat"><span>Longitud</span><b id="length">0</b></div>
+      </div>
+
+      <div style="margin-top:12px;">
+        <div class="word" id="maskedWord" aria-label="Palabra oculta">—</div>
+        <div class="used" id="usedLetters" aria-label="Letras usadas"></div>
+      </div>
+
+      <h3 class="h" style="margin-top:12px;">Letras</h3>
+      <div class="grid-letters" id="lettersGrid" aria-label="Botonera de letras"></div>
+
+      <div class="footer">Tip: también puedes usar tu teclado (A–Z).</div>
+    </section>
+
+    <!-- Panel derecho: canvas del ahorcado -->
+    <section class="card">
+      <h2 class="h">Dibujo</h2>
+      <canvas id="hangman" width="640" height="480" aria-label="Dibujo del ahorcado"></canvas>
+      <div class="footer" id="hint">Pista: —</div>
+    </section>
+  </main>
+
+  <script>
+    // ============
+    // Diccionario
+    // ============
+    const DICT = {
+      facil: [
+        "gato","perro","casa","sol","luna","flor","silla","mesa","coche","taza",
+        "verde","rojo","rio","pan","sopa","libro","carta","piano","nube","foco"
+      ],
+      media: [
+        "programa","desarrollo","ahorcado","variable","funcion","jirafa","montaña",
+        "colombia","carnaval","escuela","atlantico","calendario","herramienta",
+        "binario","propuesta","analisis","matrices","elemento","contexto","logica"
+      ],
+      dificil: [
+        "sincronizacion","paralelismo","encriptacion","responsabilidad","arquitectura",
+        "inconstitucional","esternocleidomastoideo","electromagnetismo","hiperparametro",
+        "desaceleracion","otorrinolaringologia","desoxirribonucleico","metamorfosis",
+        "hipopotomonstrosesquipedaliofobia","idempotencia","observabilidad","homomorfismo",
+        "aclimatizacion","polimorfismo","discretizacion"
+      ]
+    };
+
+    // ============
+    // Estado
+    // ============
+    let secret = "";            // palabra elegida
+    let masked = [];            // array de chars mostrados
+    let used = new Set();       // letras usadas
+    let lives = 6;              // intentos
+    let playing = false;
+    let hintText = "";          // pista (opcional por dificultad)
+
+    // ============
+    // DOM refs
+    // ============
+    const els = {
+      difficulty: document.getElementById('difficulty'),
+      startBtn: document.getElementById('startBtn'),
+      resetBtn: document.getElementById('resetBtn'),
+      lives: document.getElementById('lives'),
+      state: document.getElementById('state'),
+      length: document.getElementById('length'),
+      maskedWord: document.getElementById('maskedWord'),
+      usedLetters: document.getElementById('usedLetters'),
+      lettersGrid: document.getElementById('lettersGrid'),
+      canvas: document.getElementById('hangman'),
+      hint: document.getElementById('hint'),
+    };
+    const ctx = els.canvas.getContext('2d');
+
+    // ============
+    // Utilidades
+    // ============
+    const ABC = [..."ABCDEFGHIJKLMNÑOPQRSTUVWXYZ"];
+    function normalize(letter){
+      // Pasar a mayúscula, quitar tildes
+      return letter
+        .toUpperCase()
+        .normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    }
+    function randomFrom(arr){ return arr[Math.floor(Math.random()*arr.length)]; }
+
+    // ============
+    // UI inicial
+    // ============
+    buildLetterGrid();
+
+    // ============
+    // Eventos
+    // ============
+    els.startBtn.addEventListener('click', startGame);
+    els.resetBtn.addEventListener('click', resetGame);
+
+    document.addEventListener('keydown', (e)=>{
+      if(!playing) return;
+      const code = e.key;
+      if (!code) return;
+      let letter = code.length === 1 ? code : "";
+      if (!letter) return;
+      letter = normalize(letter);
+      if (!ABC.includes(letter)) return;
+      guess(letter);
+    });
+
+    // ============
+    // Lógica
+    // ============
+    function startGame(){
+      const level = els.difficulty.value;
+      secret = randomFrom(DICT[level]).toUpperCase();
+      masked = secret.split("").map(ch => (/[A-ZÑ]/.test(ch) ? "_" : ch));
+      used.clear();
+      lives = level === 'facil' ? 7 : level === 'media' ? 6 : 5;
+      hintText = makeHint(secret, level);
+
+      playing = true;
+      els.state.textContent = "Jugando";
+      els.lives.textContent = lives;
+      els.length.textContent = secret.replace(/[^A-ZÑ]/g,"").length;
+      els.maskedWord.textContent = masked.join(" ");
+      els.usedLetters.innerHTML = "";
+      els.hint.textContent = "Pista: " + hintText;
+
+      // habilitar/borrar estilos de botones
+      [...els.lettersGrid.querySelectorAll('button')].forEach(b=>{
+        b.disabled = false; b.classList.remove('used');
+      });
+
+      drawReset();
+      drawBase();
+    }
+
+    function resetGame(){
+      playing = false;
+      secret = "";
+      masked = [];
+      used.clear();
+      lives = 0;
+      els.state.textContent = "Listo";
+      els.lives.textContent = "0";
+      els.length.textContent = "0";
+      els.maskedWord.textContent = "—";
+      els.usedLetters.innerHTML = "";
+      els.hint.textContent = "Pista: —";
+      [...els.lettersGrid.querySelectorAll('button')].forEach(b=>{
+        b.disabled = true; b.classList.remove('used');
+      });
+      drawReset();
+    }
+
+    function guess(letter){
+      if (!playing) return;
+      if (used.has(letter)) return;
+      used.add(letter);
+
+      // Deshabilitar botón
+      const btn = document.getElementById(`btn-${letter}`);
+      if (btn){ btn.disabled = true; btn.classList.add('used'); }
+
+      // Comprobar si acierta
+      let hit = false;
+      secret.split("").forEach((ch, i)=>{
+        if (normalize(ch) === letter){
+          masked[i] = ch; // conservar acento si lo hubiera en el diccionario
+          hit = true;
+        }
+      });
+
+      renderUsed(letter, hit);
+      if (hit){
+        els.maskedWord.textContent = masked.join(" ");
+        if (!masked.includes("_")) return win();
+      } else {
+        lives--;
+        els.lives.textContent = lives;
+        drawNext();
+        if (lives <= 0) return lose();
+      }
+    }
+
+    function win(){
+      playing = false;
+      els.state.textContent = "¡Ganaste!";
+      drawHappy();
+    }
+
+    function lose(){
+      playing = false;
+      els.state.textContent = "Perdiste";
+      // Revelar palabra
+      els.maskedWord.textContent = secret.split("").join(" ");
+      drawEyesX();
+    }
+
+    function renderUsed(letter, hit){
+      const span = document.createElement('span');
+      span.className = 'kbd ' + (hit ? 'hit':'miss');
+      span.textContent = letter;
+      els.usedLetters.appendChild(span);
+    }
+
+    // ============
+    // UI: Botonera
+    // ============
+    function buildLetterGrid(){
+      els.lettersGrid.innerHTML = "";
+      ABC.forEach(l=>{
+        const b = document.createElement('button');
+        b.id = `btn-${l}`;
+        b.type='button';
+        b.textContent = l;
+        b.disabled = true;
+        b.addEventListener('click', ()=> guess(l));
+        els.lettersGrid.appendChild(b);
+      });
+    }
+
+    // ============
+    // Pistas simples
+    // ============
+    function makeHint(word, level){
+      if (level === 'facil'){
+        return `Empieza con ${word[0].toUpperCase()} y tiene ${word.length} letras.`;
+      } else if (level === 'media'){
+        return `Termina en ${word[word.length-1].toUpperCase()}.`;
+      } else {
+        // difícil: categoría aproximada (muy básica)
+        if (word.match(/cion$|sion$/i)) return "Categoría: sustantivo abstracto (-ción/-sión).";
+        if (word.match(/ismo$|ismo$/i)) return "Categoría: concepto (-ismo).";
+        return `Longitud: ${word.length} letras.`;
+      }
+    }
+
+    // =========================
+    // Dibujo en canvas (MVP)
+    // =========================
+    function drawReset(){
+      ctx.clearRect(0,0,els.canvas.width, els.canvas.height);
+    }
+    function drawBase(){
+      const c = ctx, w = els.canvas.width, h = els.canvas.height;
+      c.lineWidth = 6; c.strokeStyle = '#374151';
+      // suelo
+      line(60,h-30, 250,h-30);
+      // poste
+      line(120,h-30, 120,60);
+      // brazo
+      line(120,60, 300,60);
+      // soga
+      line(300,60, 300,110);
+    }
+    function drawNext(){
+      const parts = [
+        () => head(),      // 1
+        () => body(),      // 2
+        () => armLeft(),   // 3
+        () => armRight(),  // 4
+        () => legLeft(),   // 5
+        () => legRight(),  // 6
+      ];
+      const index = 6 - lives - 1; // comienza en 0
+      if (parts[index]) parts[index]();
+    }
+
+    function line(x1,y1,x2,y2){ ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke(); }
+    function circle(x,y,r){ ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.stroke(); }
+
+    function head(){ circle(300,140,30); }
+    function body(){ line(300,170, 300,255); }
+    function armLeft(){ line(300,190, 260,225); }
+    function armRight(){ line(300,190, 340,225); }
+    function legLeft(){ line(300,255, 270,315); }
+    function legRight(){ line(300,255, 330,315); }
+
+    function drawEyesX(){
+      // ojos en X
+      ctx.strokeStyle = '#dc2626';
+      ctx.lineWidth = 4;
+      line(288,130, 296,138); line(296,130, 288,138);
+      line(304,130, 312,138); line(312,130, 304,138);
+    }
+    function drawHappy(){
+      // sonrisa
+      ctx.strokeStyle = '#16a34a';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(300,150,12, 0, Math.PI);
+      ctx.stroke();
+    }
+  </script>
+</body>
+</html>
+}
+
